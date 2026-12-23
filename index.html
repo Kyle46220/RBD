@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Image Pile</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: rgb(23, 176, 12);
+      font-family: "Times New Roman", Times, serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    header {
+      height: 60px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      border-bottom: 2px ridge #EAE0F5;
+      background-color: rgb(23, 176, 12);
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: bold;
+      color: #FAF26B;
+      letter-spacing: 0.5px;
+    }
+
+    #stage {
+      position: fixed;
+      top: 60px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      overflow: hidden;
+    }
+
+    .tile {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: center center;
+      cursor: pointer;
+      touch-action: manipulation;
+      will-change: transform;
+    }
+
+    .tile img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+      background-color: #EAE0F5;
+    }
+
+    .tile.popping {
+      pointer-events: none;
+      z-index: 9999;
+    }
+
+    .tile.popping img {
+      animation: balloonPop 0.2s ease-out forwards;
+    }
+
+    @keyframes balloonPop {
+      0%   { transform: scale(1) translate(0, 0) rotate(0deg); opacity: 1; }
+      20%  { transform: scale(1.08) translate(-3px, 2px) rotate(-3deg); opacity: 1; }
+      40%  { transform: scale(1.16) translate(3px, -2px) rotate(3deg); opacity: 1; }
+      60%  { transform: scale(1.24) translate(-2px, -3px) rotate(-2deg); opacity: 1; }
+      78%  { transform: scale(1.32) translate(2px, 1px) rotate(2deg); opacity: 1; }
+      100% { transform: scale(1.5) translate(0, 0) rotate(0deg); opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Image Pile</h1>
+  </header>
+
+  <main id="stage"></main>
+
+  <script crossorigin="anonymous" integrity="sha384-ZRKYEXtLBVeqs9z1WxyeKutCqnkqolS/r1EUWuoUpG4ZKbnRAIXnHhHdnNuiB6CL" src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.20.0/matter.min.js"></script>
+  <script>
+    // =========================================================================
+    // CLOUDFLARE BUCKET CONFIGURATION
+    // Replace these when your Cloudflare R2 bucket / Worker is ready:
+    //   1) Set CLOUDFLARE_MANIFEST_URL to a JSON endpoint returning an array
+    //      of image URLs (e.g. ["https://pub-xxx.r2.dev/a.jpg", ...]), OR
+    //   2) Put your public R2 image URLs directly into CLOUDFLARE_IMAGE_URLS.
+    // =========================================================================
+    const CLOUDFLARE_MANIFEST_URL = "/art";
+    const CLOUDFLARE_IMAGE_URLS = [];
+    let latest = "";
+
+    // 5 high-contrast colors sampled from the attached drawing against rgb(23, 176, 12)
+    const BORDER_COLORS = [
+      "#FAF26B", // Lemon yellow
+      "#FF459A", // Hot pink
+      "#1D8CE0", // Cerulean blue
+      "#C84B22", // Burnt orange
+      "#EAE0F5"  // Pale lilac
+    ];
+
+    const BORDER_STYLES = [
+      "solid",
+      "dashed",
+      "dotted",
+      "double",
+      "ridge",
+      "groove",
+      "inset",
+      "outset"
+    ];
+
+    const BORDER_WIDTH = 3;
+    const POP_SWELL_MS = 150;
+    const POP_TOTAL_MS = 200;
+
+    const stage = document.getElementById("stage");
+    const { Engine, Bodies, Composite, Runner, Body } = Matter;
+
+    const engine = Engine.create({
+      gravity: { x: 0, y: 1.1 }
+    });
+    const runner = Runner.create();
+    Runner.run(runner, engine);
+
+    let walls = [];
+    const items = []; // { body, el, width, height, popping }
+    let audioCtx = null;
+
+    // Fallback generator matching the attached image if placeholder.jpg is missing
+    function createFallbackPlaceholderDataURL() {
+      const c = document.createElement("canvas");
+      c.width = 240;
+      c.height = 320;
+      const ctx = c.getContext("2d");
+
+      ctx.fillStyle = "#EAE0F5";
+      ctx.fillRect(0, 0, 240, 320);
+
+      ctx.fillStyle = "#FAF26B";
+      ctx.fillRect(18, 8, 204, 304);
+
+      // Center mint column
+      ctx.fillStyle = "#8CE6B4";
+      ctx.fillRect(96, 0, 74, 320);
+      ctx.fillStyle = "#1D8CE0";
+      ctx.fillRect(96, 0, 5, 320);
+      ctx.fillRect(165, 0, 5, 320);
+
+      // Coral rungs
+      ctx.fillStyle = "#F25C54";
+      for (let y = 18; y < 310; y += 34) {
+        ctx.fillRect(114, y, 38, 7);
+      }
+
+      // Left peach lobes + burnt orange outlines
+      const leftY = [46, 134, 232];
+      leftY.forEach((y) => {
+        ctx.fillStyle = "#F2C08D";
+        ctx.strokeStyle = "#C84B22";
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(68, y - 16, 26, Math.PI * 0.5, Math.PI * 1.7);
+        ctx.arc(62, y + 16, 26, Math.PI * 0.3, Math.PI * 1.5);
+        ctx.fill();
+        ctx.stroke();
+      });
+
+      // Right blue lobes + hot pink chevrons
+      const rowY = [46, 136, 234];
+      rowY.forEach((y) => {
+        ctx.strokeStyle = "#1D8CE0";
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(170, y);
+        ctx.lineTo(205, y - 28);
+        ctx.moveTo(170, y);
+        ctx.lineTo(205, y + 28);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#FF459A";
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(64, y - 18);
+        ctx.lineTo(106, y);
+        ctx.lineTo(64, y + 18);
+        ctx.moveTo(106, y);
+        ctx.lineTo(168, y);
+        ctx.lineTo(205, y - 28);
+        ctx.moveTo(168, y);
+        ctx.lineTo(205, y + 28);
+        ctx.stroke();
+      });
+
+      return c.toDataURL("image/png");
+    }
+
+    function buildWalls() {
+      if (walls.length) {
+        Composite.remove(engine.world, walls);
+      }
+      const w = stage.clientWidth;
+      const h = stage.clientHeight;
+      const t = 200;
+
+      const floor = Bodies.rectangle(w / 2, h + t / 2, w + t * 2, t, {
+        isStatic: true,
+        restitution: 0.35,
+        friction: 0.5
+      });
+      const leftWall = Bodies.rectangle(-t / 2, h / 2 - 400, t, h + 1600, {
+        isStatic: true,
+        restitution: 0.35,
+        friction: 0.3
+      });
+      const rightWall = Bodies.rectangle(w + t / 2, h / 2 - 400, t, h + 1600, {
+        isStatic: true,
+        restitution: 0.35,
+        friction: 0.3
+      });
+
+      walls = [floor, leftWall, rightWall];
+      Composite.add(engine.world, walls);
+    }
+
+    function getAudioContext() {
+      if (!audioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) audioCtx = new AudioCtx();
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    }
+
+    function playPopSound(delaySec) {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const popTime = now + delaySec;
+
+      // Subtle rising rubber-stretch cue during shake/swell
+      const stretchOsc = ctx.createOscillator();
+      const stretchGain = ctx.createGain();
+      stretchOsc.type = "sine";
+      stretchOsc.frequency.setValueAtTime(190, now);
+      stretchOsc.frequency.exponentialRampToValueAtTime(420, popTime);
+      stretchGain.gain.setValueAtTime(0.001, now);
+      stretchGain.gain.linearRampToValueAtTime(0.06, now + delaySec * 0.7);
+      stretchGain.gain.exponentialRampToValueAtTime(0.001, popTime);
+      stretchOsc.connect(stretchGain);
+      stretchGain.connect(ctx.destination);
+      stretchOsc.start(now);
+      stretchOsc.stop(popTime + 0.01);
+
+      // Low-mid pop thump
+      const popOsc = ctx.createOscillator();
+      const popGain = ctx.createGain();
+      popOsc.type = "triangle";
+      popOsc.frequency.setValueAtTime(320, popTime);
+      popOsc.frequency.exponentialRampToValueAtTime(48, popTime + 0.075);
+      popGain.gain.setValueAtTime(0.001, popTime);
+      popGain.gain.linearRampToValueAtTime(0.65, popTime + 0.003);
+      popGain.gain.exponentialRampToValueAtTime(0.001, popTime + 0.085);
+      popOsc.connect(popGain);
+      popGain.connect(ctx.destination);
+      popOsc.start(popTime);
+      popOsc.stop(popTime + 0.09);
+
+      // Filtered noise snap burst
+      const bufferSize = Math.floor(ctx.sampleRate * 0.08);
+      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(2400, popTime);
+      filter.frequency.exponentialRampToValueAtTime(500, popTime + 0.07);
+      filter.Q.value = 1.2;
+
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.001, popTime);
+      noiseGain.gain.linearRampToValueAtTime(0.8, popTime + 0.002);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, popTime + 0.075);
+
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(ctx.destination);
+      noise.start(popTime);
+      noise.stop(popTime + 0.08);
+    }
+
+    function triggerPopHaptics(delayMs) {
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        try {
+          navigator.vibrate([10, Math.max(20, delayMs - 20), 35]);
+        } catch (_) {}
+      }
+    }
+
+    function getTargetDimensions(naturalWidth, naturalHeight) {
+      const vw = stage.clientWidth;
+      const isMobile = vw <= 640;
+
+      // Sized so at least 6 fit comfortably on mobile screens
+      const baseSize = isMobile
+        ? Math.max(70, Math.min(110, vw * 0.26))
+        : Math.max(105, Math.min(160, vw * 0.12));
+
+      const rawRatio = naturalWidth && naturalHeight ? naturalWidth / naturalHeight : 1;
+      const ratio = Math.max(0.55, Math.min(1.8, rawRatio));
+      const jitter = 0.92 + Math.random() * 0.16;
+
+      const width = Math.round(baseSize * Math.sqrt(ratio) * jitter) + BORDER_WIDTH * 2;
+      const height = Math.round((baseSize / Math.sqrt(ratio)) * jitter) + BORDER_WIDTH * 2;
+      return { width, height };
+    }
+
+    function popItem(item) {
+      if (item.popping) return;
+      item.popping = true;
+
+      playPopSound(POP_SWELL_MS / 1000);
+      triggerPopHaptics(POP_SWELL_MS);
+      item.el.classList.add("popping");
+
+      setTimeout(() => {
+        Composite.remove(engine.world, item.body);
+        item.el.remove();
+        const idx = items.indexOf(item);
+        if (idx !== -1) items.splice(idx, 1);
+
+        // Give remaining items a tiny nudge so the pile collapses naturally
+        for (const other of items) {
+          Body.setAwake(other.body, true);
+        }
+      }, POP_TOTAL_MS);
+    }
+
+    function spawnImage(src, naturalWidth, naturalHeight) {
+      const vw = stage.clientWidth;
+      const { width, height } = getTargetDimensions(naturalWidth, naturalHeight);
+
+      const x = Math.max(
+        width / 2 + 8,
+        Math.min(vw - width / 2 - 8, Math.random() * (vw - width) + width / 2)
+      );
+      const y = -height - Math.random() * 60;
+
+      const body = Bodies.rectangle(x, y, width, height, {
+        restitution: 0.36,
+        friction: 0.45,
+        frictionAir: 0.012,
+        density: 0.002,
+        angle: (Math.random() - 0.5) * 0.6
+      });
+
+      Body.setAngularVelocity(body, (Math.random() - 0.5) * 0.08);
+      Body.setVelocity(body, { x: (Math.random() - 0.5) * 2.5, y: 1.5 });
+
+      const el = document.createElement("div");
+      el.className = "tile";
+      el.style.width = width + "px";
+      el.style.height = height + "px";
+
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = "";
+      img.draggable = false;
+
+      const borderColor = BORDER_COLORS[Math.floor(Math.random() * BORDER_COLORS.length)];
+      const borderStyle = BORDER_STYLES[Math.floor(Math.random() * BORDER_STYLES.length)];
+      img.style.border = `${BORDER_WIDTH}px ${borderStyle} ${borderColor}`;
+
+      el.appendChild(img);
+      stage.appendChild(el);
+
+      const item = { body, el, width, height, popping: false };
+      items.push(item);
+
+      el.addEventListener("click", () => popItem(item));
+      Composite.add(engine.world, body);
+    }
+
+    function isStackFull() {
+      let settledNearTop = 0;
+      for (const item of items) {
+        const speed = Math.hypot(item.body.velocity.x, item.body.velocity.y);
+        if (speed < 1.2 && item.body.position.y - item.height / 2 < item.height * 0.85) {
+          settledNearTop++;
+        }
+      }
+      return settledNearTop >= 2;
+    }
+
+    function loadImageMeta(url) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve({ url, w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => resolve(null);
+        img.src = url;
+      });
+    }
+
+    async function resolveImageSources() {
+      let urls = [...CLOUDFLARE_IMAGE_URLS];
+
+      if (!urls.length && CLOUDFLARE_MANIFEST_URL) {
+        try {
+          const res = await fetch(CLOUDFLARE_MANIFEST_URL);
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            urls = data;
+            latest = urls[0] || "";
+          }
+        } catch (_) {}
+      }
+
+      if (urls.length) {
+        const loaded = (await Promise.all(urls.map(loadImageMeta))).filter(Boolean);
+        if (loaded.length) return { items: loaded, isPlaceholder: false };
+      }
+
+      // Placeholder mode using the attached image (with automatic drawn fallback)
+      let placeholder = null;
+      if (!placeholder) {
+        placeholder = await loadImageMeta(createFallbackPlaceholderDataURL());
+      }
+      return { items: [placeholder], isPlaceholder: true };
+    }
+
+    async function init() {
+      buildWalls();
+
+      const { items: sources, isPlaceholder } = await resolveImageSources();
+      if (!sources.length) return;
+
+      const sampleDim = getTargetDimensions(sources[0].w, sources[0].h);
+      const stageArea = stage.clientWidth * stage.clientHeight;
+      const estimatedToFill = Math.max(
+        10,
+        Math.ceil((stageArea * 0.78) / (sampleDim.width * sampleDim.height))
+      );
+
+      const maxDrops = isPlaceholder ? estimatedToFill : Math.min(sources.length, estimatedToFill + 10);
+      let index = 0;
+
+      const dropTimer = setInterval(() => {
+        if (index >= maxDrops || isStackFull()) {
+          clearInterval(dropTimer);
+          return;
+        }
+        const srcObj = sources[index % sources.length];
+        spawnImage(srcObj.url, srcObj.w, srcObj.h);
+        index++;
+      }, 95);
+    }
+
+    // Sync Matter.js bodies to DOM elements at 60fps
+    function syncDOM() {
+      for (const item of items) {
+        const { x, y } = item.body.position;
+        const angle = item.body.angle;
+        item.el.style.transform =
+          `translate3d(${x - item.width / 2}px, ${y - item.height / 2}px, 0) rotate(${angle}rad)`;
+      }
+      requestAnimationFrame(syncDOM);
+    }
+
+    window.addEventListener("resize", () => {
+      buildWalls();
+      const vw = stage.clientWidth;
+      const vh = stage.clientHeight;
+      for (const item of items) {
+        const clampedX = Math.max(item.width / 2, Math.min(vw - item.width / 2, item.body.position.x));
+        const clampedY = Math.min(vh - item.height / 2, item.body.position.y);
+        if (clampedX !== item.body.position.x || clampedY !== item.body.position.y) {
+          Body.setPosition(item.body, { x: clampedX, y: clampedY });
+        }
+      }
+    });
+
+    init().then(() => setInterval(async () => {
+      try {
+        const response = await fetch(CLOUDFLARE_MANIFEST_URL);
+        const urls = await response.json();
+        if (Array.isArray(urls) && (urls[0] || "") !== latest) location.reload();
+      } catch {}
+    }, 30000));
+    requestAnimationFrame(syncDOM);
+  </script>
+</body>
+</html>

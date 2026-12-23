@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS art (
+ id TEXT PRIMARY KEY,
+ created INTEGER NOT NULL,
+ caption TEXT NOT NULL,
+ photo BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS newest ON art(created DESC, id DESC);

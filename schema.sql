@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS art (
  id TEXT PRIMARY KEY,
  created INTEGER NOT NULL,
  caption TEXT NOT NULL,
- photo BLOB NOT NULL
+ photo BLOB NOT NULL,
+ size TEXT NOT NULL DEFAULT 'medium'
 );
 CREATE INDEX IF NOT EXISTS newest ON art(created DESC, id DESC);

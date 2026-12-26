@@ -11,14 +11,26 @@ async function publish(req, env) {
   if (!await crypto.subtle.verify('Ed25519',key,bytes(signature),data)) return new Response(null,{status:401});
   const split = data.indexOf(10);
   if (split < 1 || split > 4096) return new Response(null,{status:400});
-  const {id,time,caption} = JSON.parse(new TextDecoder().decode(data.slice(0,split)));
+  const {id,time,caption,action='publish',size='medium'} = JSON.parse(new TextDecoder().decode(data.slice(0,split)));
   const photo = data.slice(split+1);
   if (!/^[a-f0-9]{64}$/.test(id) || !Number.isSafeInteger(time) ||
-      Math.abs(Date.now()-time)>300000 || typeof caption !== 'string' ||
+      Math.abs(Date.now()-time)>300000 || typeof caption !== 'string')
+    return new Response(null,{status:400});
+  const sizes = ['small','medium','big'];
+  if (action !== 'publish') {
+    if (photo.length) return new Response(null,{status:400});
+    if (action === 'delete')
+      await env.DB.prepare('DELETE FROM art WHERE id=?').bind(id).run();
+    else if (sizes.includes(action))
+      await env.DB.prepare('UPDATE art SET size=? WHERE id=?').bind(action,id).run();
+    else return new Response(null,{status:400});
+    return new Response(null,{status:204});
+  }
+  if (!sizes.includes(size) ||
       new TextDecoder().decode(photo.slice(8,12)) !== 'WEBP' || photo.length>1800000)
     return new Response(null,{status:400});
-  await env.DB.prepare('INSERT OR IGNORE INTO art VALUES (?,?,?,?)')
-    .bind(id,time,caption,photo.buffer).run();
+  await env.DB.prepare('INSERT OR IGNORE INTO art (id,created,caption,photo,size) VALUES (?,?,?,?,?)')
+    .bind(id,time,caption,photo.buffer,size).run();
   return new Response(null,{status:204});
 }
 
@@ -32,13 +44,13 @@ export default {
       'Content-Security-Policy':"default-src 'self'; img-src 'self' data:; script-src 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; frame-ancestors 'none'"
     }});
     if (path==='/art') {
-      const {results} = await env.DB.prepare('SELECT id FROM art ORDER BY created DESC,id DESC LIMIT 52').all();
-      return Response.json(results.map(row=>"/art/"+row.id),{headers:{'Cache-Control':'no-store'}});
+      const {results} = await env.DB.prepare('SELECT id,size FROM art ORDER BY created DESC,id DESC LIMIT 52').all();
+      return Response.json(results.map(row=>"/art/"+row.id+"?size="+row.size),{headers:{'Cache-Control':'no-store'}});
     }
     if (/^\/art\/[a-f0-9]{64}$/.test(path)) {
       const photo = await env.DB.prepare('SELECT photo FROM art WHERE id=?').bind(path.slice(5)).first('photo');
       if (photo) return new Response(new Uint8Array(photo),{headers:{
-        'Content-Type':'image/webp','Cache-Control':'public,max-age=3600','X-Content-Type-Options':'nosniff'
+        'Content-Type':'image/webp','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'
       }});
     }
     return new Response(null,{status:404});

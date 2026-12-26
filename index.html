@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Image Pile</title>
+  <title>RBD-ART</title>
   <style>
     * {
       box-sizing: border-box;
@@ -15,7 +15,11 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: rgb(23, 176, 12);
+      background-color: rgba(149, 228, 143, 1);
+      background-image:
+        linear-gradient(to right, rgba(23, 176, 12, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(23, 176, 12, 0.08) 1px, transparent 1px);
+      background-size: 16px 16px;
       font-family: "Times New Roman", Times, serif;
       -webkit-tap-highlight-color: transparent;
       user-select: none;
@@ -28,15 +32,18 @@
       display: flex;
       align-items: center;
       border-bottom: 2px ridge #EAE0F5;
+      box-shadow: inset 0 1px 0 rgba(250, 242, 107, 0.28), 0 1px 0 rgba(0, 0, 0, 0.14);
       background-color: rgb(23, 176, 12);
     }
 
     header h1 {
       margin: 0;
       font-size: 22px;
+      line-height: 1;
       font-weight: bold;
       color: #FAF26B;
       letter-spacing: 0.5px;
+      text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.45);
     }
 
     #stage {
@@ -56,6 +63,8 @@
       cursor: pointer;
       touch-action: manipulation;
       will-change: transform;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
     }
 
     .tile img {
@@ -65,6 +74,7 @@
       object-fit: cover;
       pointer-events: none;
       background-color: #EAE0F5;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28), 1px 2px 0 rgba(0, 0, 0, 0.22);
     }
 
     .tile.popping {
@@ -73,16 +83,46 @@
     }
 
     .tile.popping img {
-      animation: balloonPop 0.2s ease-out forwards;
+      animation: balloonPop 0.16s cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+    }
+
+    .tile.popping::before,
+    .tile.popping::after {
+      content: "";
+      position: absolute;
+      inset: -3px;
+      pointer-events: none;
+      border: 2px solid var(--pop-color, #FAF26B);
+      opacity: 0;
+    }
+
+    .tile.popping::before {
+      animation: popRing 0.16s ease-out forwards;
+    }
+
+    .tile.popping::after {
+      inset: 0;
+      border-style: dashed;
+      animation: popSparks 0.16s ease-out forwards;
     }
 
     @keyframes balloonPop {
-      0%   { transform: scale(1) translate(0, 0) rotate(0deg); opacity: 1; }
-      20%  { transform: scale(1.08) translate(-3px, 2px) rotate(-3deg); opacity: 1; }
-      40%  { transform: scale(1.16) translate(3px, -2px) rotate(3deg); opacity: 1; }
-      60%  { transform: scale(1.24) translate(-2px, -3px) rotate(-2deg); opacity: 1; }
-      78%  { transform: scale(1.32) translate(2px, 1px) rotate(2deg); opacity: 1; }
-      100% { transform: scale(1.5) translate(0, 0) rotate(0deg); opacity: 0; }
+      0%   { transform: scale(1) translate3d(0, 0, 0) rotate(0deg); filter: brightness(1) contrast(1); opacity: 1; }
+      35%  { transform: scale(1.12, 1.08) translate3d(-1px, 0, 0) rotate(-1deg); filter: brightness(1.15) contrast(1.06); opacity: 1; }
+      72%  { transform: scale(1.28) translate3d(0, 0, 0) rotate(0.5deg); filter: brightness(1.75) contrast(1.2); opacity: 0.95; }
+      100% { transform: scale(1.55) translate3d(0, 0, 0) rotate(0deg); filter: brightness(2.1) contrast(1.25); opacity: 0; }
+    }
+
+    @keyframes popRing {
+      0%, 60% { transform: scale(0.92); opacity: 0; }
+      75%      { transform: scale(1.05); opacity: 0.85; }
+      100%     { transform: scale(1.65); opacity: 0; }
+    }
+
+    @keyframes popSparks {
+      0%, 60% { transform: scale(0.95) rotate(0deg); opacity: 0; }
+      78%      { transform: scale(1.15) rotate(12deg); opacity: 0.75; }
+      100%     { transform: scale(1.75) rotate(26deg); opacity: 0; }
     }
   </style>
 </head>
@@ -127,21 +167,35 @@
     ];
 
     const BORDER_WIDTH = 3;
-    const POP_SWELL_MS = 150;
-    const POP_TOTAL_MS = 200;
+    const POP_SWELL_MS = 115;
+    const POP_TOTAL_MS = 160;
+    const PHOTO_FILTER = "contrast(1.26) saturate(1.38) brightness(0.96)";
+    const BASE_GRAVITY = 1.1;
+    const TILT_MAX_ANGLE = 32;
+    const TILT_SMOOTHING = 0.28;
+    const TILT_GAIN = 2.6;
+    const GRAVITY_EPS = 9.81;
 
     const stage = document.getElementById("stage");
-    const { Engine, Bodies, Composite, Runner, Body } = Matter;
+    const { Engine, Bodies, Composite, Runner, Body, Sleeping } = Matter;
 
     const engine = Engine.create({
-      gravity: { x: 0, y: 1.1 }
+      gravity: { x: 0, y: BASE_GRAVITY, scale: 0.0012 }
     });
+    engine.enableSleeping = true;
     const runner = Runner.create();
     Runner.run(runner, engine);
 
     let walls = [];
     const items = []; // { body, el, width, height, popping }
     let audioCtx = null;
+    let targetGravity = { x: 0, y: BASE_GRAVITY };
+    let prevGravity = { x: 0, y: BASE_GRAVITY };
+    let tiltBound = false;
+    let zeroGx = 0;
+    let zeroGy = 0;
+    let hasCalibratedMotion = false;
+    let resizeTimer = null;
 
     // Fallback generator matching the attached image if placeholder.jpg is missing
     function createFallbackPlaceholderDataURL() {
@@ -211,31 +265,151 @@
       return c.toDataURL("image/png");
     }
 
+    function enhancePhotoDataURL(img) {
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (!w || !h) return null;
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      if ("filter" in ctx) {
+        ctx.filter = PHOTO_FILTER;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      try {
+        return canvas.toDataURL("image/webp", 0.92);
+      } catch (_) {
+        try {
+          return canvas.toDataURL("image/png");
+        } catch (_) {
+          return null;
+        }
+      }
+    }
+
+    function getScreenOrientationAngle() {
+      const screenOrientation = window.screen && window.screen.orientation;
+      if (screenOrientation && typeof screenOrientation.angle === "number") {
+        return screenOrientation.angle;
+      }
+      if (typeof window.orientation === "number") {
+        return window.orientation;
+      }
+      return 0;
+    }
+
+    function rotateToScreen(x, y, angle) {
+      const deg = ((angle % 360) + 360) % 360;
+      if (deg === 90) return { x: y, y: -x };
+      if (deg === 270) return { x: -y, y: x };
+      if (deg === 180) return { x: -x, y: -y };
+      return { x, y };
+    }
+
+    function applyGravityVector(gx, gy) {
+      const mag = Math.hypot(gx, gy) || 1;
+      const dirX = gx / mag;
+      const dirY = gy / mag;
+      const strength = Math.min(2.4, Math.max(0.45, mag * TILT_GAIN));
+      targetGravity.x = dirX * BASE_GRAVITY * strength;
+      targetGravity.y = dirY * BASE_GRAVITY * strength;
+    }
+
+    function updateTiltGravityFromOrientation(event) {
+      const gamma = typeof event.gamma === "number" ? event.gamma : 0;
+      const beta = typeof event.beta === "number" ? event.beta : 0;
+      const angle = getScreenOrientationAngle();
+
+      const radGamma = (Math.max(-90, Math.min(90, gamma)) * Math.PI) / 180;
+      const radBeta = (Math.max(-180, Math.min(180, beta)) * Math.PI) / 180;
+
+      const rawX = Math.sin(radGamma) * Math.cos(radBeta);
+      const rawY = Math.sin(radBeta);
+      const screenVec = rotateToScreen(rawX, rawY, angle);
+
+      const scale = Math.sin((TILT_MAX_ANGLE * Math.PI) / 180);
+      const nx = Math.max(-1.6, Math.min(1.6, screenVec.x / scale));
+      const ny = Math.max(-1.2, Math.min(1.6, screenVec.y / scale));
+      applyGravityVector(nx, Math.max(0.18, ny));
+    }
+
+    function updateTiltGravityFromMotion(event) {
+      const acc = event.accelerationIncludingGravity;
+      if (!acc || typeof acc.x !== "number" || typeof acc.y !== "number") return;
+      const angle = getScreenOrientationAngle();
+
+      const screenVec = rotateToScreen(-acc.x, acc.y, angle);
+      if (!hasCalibratedMotion) {
+        zeroGx = 0;
+        zeroGy = 0;
+        hasCalibratedMotion = true;
+      }
+      const gx = (screenVec.x - zeroGx) / GRAVITY_EPS;
+      const gy = (screenVec.y - zeroGy) / GRAVITY_EPS;
+      applyGravityVector(gx, gy);
+    }
+
+    function enableDeviceTilt() {
+      if (tiltBound) return;
+      tiltBound = true;
+
+      const attachListeners = () => {
+        window.addEventListener("deviceorientation", updateTiltGravityFromOrientation, { passive: true });
+        window.addEventListener("devicemotion", updateTiltGravityFromMotion, { passive: true });
+      };
+
+      const Doe = window.DeviceOrientationEvent;
+      const Dme = window.DeviceMotionEvent;
+      const needsOrientPerm = Doe && typeof Doe.requestPermission === "function";
+      const needsMotionPerm = Dme && typeof Dme.requestPermission === "function";
+
+      if (needsOrientPerm || needsMotionPerm) {
+        const requestAll = () => {
+          const promises = [];
+          if (needsOrientPerm) promises.push(Doe.requestPermission().catch(() => "denied"));
+          if (needsMotionPerm) promises.push(Dme.requestPermission().catch(() => "denied"));
+          Promise.all(promises).then((results) => {
+            if (results.some((r) => r === "granted")) attachListeners();
+          });
+        };
+        window.addEventListener("pointerdown", requestAll, { once: true, passive: true });
+      } else {
+        attachListeners();
+      }
+    }
+
     function buildWalls() {
       if (walls.length) {
         Composite.remove(engine.world, walls);
       }
-      const w = stage.clientWidth;
-      const h = stage.clientHeight;
-      const t = 200;
+      const w = Math.max(1, stage.clientWidth);
+      const h = Math.max(1, stage.clientHeight);
+      const t = 240;
 
-      const floor = Bodies.rectangle(w / 2, h + t / 2, w + t * 2, t, {
+      const floor = Bodies.rectangle(w / 2, h + t / 2, w + t * 4, t, {
         isStatic: true,
         restitution: 0.35,
-        friction: 0.5
+        friction: 0.35
       });
-      const leftWall = Bodies.rectangle(-t / 2, h / 2 - 400, t, h + 1600, {
+      const ceiling = Bodies.rectangle(w / 2, -t / 2 - 480, w + t * 4, t, {
         isStatic: true,
         restitution: 0.35,
-        friction: 0.3
+        friction: 0.35
       });
-      const rightWall = Bodies.rectangle(w + t / 2, h / 2 - 400, t, h + 1600, {
+      const leftWall = Bodies.rectangle(-t / 2, h / 2, t, h + 1600, {
         isStatic: true,
         restitution: 0.35,
-        friction: 0.3
+        friction: 0.25
+      });
+      const rightWall = Bodies.rectangle(w + t / 2, h / 2, t, h + 1600, {
+        isStatic: true,
+        restitution: 0.35,
+        friction: 0.25
       });
 
-      walls = [floor, leftWall, rightWall];
+      walls = [floor, ceiling, leftWall, rightWall];
       Composite.add(engine.world, walls);
     }
 
@@ -257,7 +431,6 @@
       const now = ctx.currentTime;
       const popTime = now + delaySec;
 
-      // Subtle rising rubber-stretch cue during shake/swell
       const stretchOsc = ctx.createOscillator();
       const stretchGain = ctx.createGain();
       stretchOsc.type = "sine";
@@ -271,7 +444,6 @@
       stretchOsc.start(now);
       stretchOsc.stop(popTime + 0.01);
 
-      // Low-mid pop thump
       const popOsc = ctx.createOscillator();
       const popGain = ctx.createGain();
       popOsc.type = "triangle";
@@ -285,7 +457,6 @@
       popOsc.start(popTime);
       popOsc.stop(popTime + 0.09);
 
-      // Filtered noise snap burst
       const bufferSize = Math.floor(ctx.sampleRate * 0.08);
       const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const data = noiseBuffer.getChannelData(0);
@@ -322,22 +493,31 @@
       }
     }
 
-    function getTargetDimensions(naturalWidth, naturalHeight) {
+    function getTargetDimensions(naturalWidth, naturalHeight, src) {
       const vw = stage.clientWidth;
       const isMobile = vw <= 640;
 
-      // Sized so at least 6 fit comfortably on mobile screens
       const baseSize = isMobile
         ? Math.max(70, Math.min(110, vw * 0.26))
         : Math.max(105, Math.min(160, vw * 0.12));
 
       const rawRatio = naturalWidth && naturalHeight ? naturalWidth / naturalHeight : 1;
       const ratio = Math.max(0.55, Math.min(1.8, rawRatio));
-      const jitter = 0.92 + Math.random() * 0.16;
+      const size = src?.startsWith("/art/") ? new URL(src, location.href).searchParams.get("size") : null;
+      const scale = size === "small" ? 0.65 : size === "big" ? 1.5 : 1;
+      const jitter = (0.92 + Math.random() * 0.16) * scale;
 
       const width = Math.round(baseSize * Math.sqrt(ratio) * jitter) + BORDER_WIDTH * 2;
       const height = Math.round((baseSize / Math.sqrt(ratio)) * jitter) + BORDER_WIDTH * 2;
       return { width, height };
+    }
+
+    function wakeAllItems() {
+      for (const item of items) {
+        if (item.popping) continue;
+        Sleeping.set(item.body, false);
+        Body.setAwake(item.body, true);
+      }
     }
 
     function popItem(item) {
@@ -354,27 +534,25 @@
         const idx = items.indexOf(item);
         if (idx !== -1) items.splice(idx, 1);
 
-        // Give remaining items a tiny nudge so the pile collapses naturally
-        for (const other of items) {
-          Body.setAwake(other.body, true);
-        }
+        wakeAllItems();
       }, POP_TOTAL_MS);
     }
 
     function spawnImage(src, naturalWidth, naturalHeight) {
-      const vw = stage.clientWidth;
-      const { width, height } = getTargetDimensions(naturalWidth, naturalHeight);
+      const vw = Math.max(1, stage.clientWidth);
+      const { width, height } = getTargetDimensions(naturalWidth, naturalHeight, src);
 
       const x = Math.max(
         width / 2 + 8,
-        Math.min(vw - width / 2 - 8, Math.random() * (vw - width) + width / 2)
+        Math.min(vw - width / 2 - 8, Math.random() * Math.max(1, vw - width) + width / 2)
       );
       const y = -height - Math.random() * 60;
 
       const body = Bodies.rectangle(x, y, width, height, {
-        restitution: 0.36,
-        friction: 0.45,
-        frictionAir: 0.012,
+        restitution: 0.38,
+        friction: 0.22,
+        frictionStatic: 0.12,
+        frictionAir: 0.008,
         density: 0.002,
         angle: (Math.random() - 0.5) * 0.6
       });
@@ -394,6 +572,7 @@
 
       const borderColor = BORDER_COLORS[Math.floor(Math.random() * BORDER_COLORS.length)];
       const borderStyle = BORDER_STYLES[Math.floor(Math.random() * BORDER_STYLES.length)];
+      el.style.setProperty("--pop-color", borderColor);
       img.style.border = `${BORDER_WIDTH}px ${borderStyle} ${borderColor}`;
 
       el.appendChild(img);
@@ -420,7 +599,10 @@
     function loadImageMeta(url) {
       return new Promise((resolve) => {
         const img = new Image();
-        img.onload = () => resolve({ url, w: img.naturalWidth, h: img.naturalHeight });
+        img.onload = () => {
+          const filteredUrl = enhancePhotoDataURL(img) || url;
+          resolve({ url: filteredUrl, w: img.naturalWidth, h: img.naturalHeight });
+        };
         img.onerror = () => resolve(null);
         img.src = url;
       });
@@ -435,7 +617,7 @@
           const data = await res.json();
           if (Array.isArray(data)) {
             urls = data;
-            latest = urls[0] || "";
+            latest = JSON.stringify(urls);
           }
         } catch (_) {}
       }
@@ -445,7 +627,6 @@
         if (loaded.length) return { items: loaded, isPlaceholder: false };
       }
 
-      // Placeholder mode using the attached image (with automatic drawn fallback)
       let placeholder = null;
       if (!placeholder) {
         placeholder = await loadImageMeta(createFallbackPlaceholderDataURL());
@@ -455,6 +636,7 @@
 
     async function init() {
       buildWalls();
+      enableDeviceTilt();
 
       const { items: sources, isPlaceholder } = await resolveImageSources();
       if (!sources.length) return;
@@ -480,35 +662,70 @@
       }, 95);
     }
 
-    // Sync Matter.js bodies to DOM elements at 60fps
     function syncDOM() {
+      engine.gravity.x += (targetGravity.x - engine.gravity.x) * TILT_SMOOTHING;
+      engine.gravity.y += (targetGravity.y - engine.gravity.y) * TILT_SMOOTHING;
+
+      const dgx = engine.gravity.x - prevGravity.x;
+      const dgy = engine.gravity.y - prevGravity.y;
+      const deltaTilt = Math.hypot(dgx, dgy);
+      prevGravity.x = engine.gravity.x;
+      prevGravity.y = engine.gravity.y;
+
+      if (deltaTilt > 0.015 || Math.abs(engine.gravity.x) > 0.05) {
+        const impulseScale = Math.min(0.018, deltaTilt * 0.008);
+        for (const item of items) {
+          if (item.popping) continue;
+          if (item.body.isSleeping) Sleeping.set(item.body, false);
+          if (impulseScale > 0.001) {
+            Body.applyForce(item.body, item.body.position, {
+              x: -dgx * impulseScale * item.body.mass,
+              y: -dgy * impulseScale * item.body.mass
+            });
+          }
+        }
+      }
+
       for (const item of items) {
         const { x, y } = item.body.position;
         const angle = item.body.angle;
+        const tx = Math.round(x - item.width / 2);
+        const ty = Math.round(y - item.height / 2);
         item.el.style.transform =
-          `translate3d(${x - item.width / 2}px, ${y - item.height / 2}px, 0) rotate(${angle}rad)`;
+          `translate3d(${tx}px, ${ty}px, 0) rotate(${angle}rad)`;
       }
       requestAnimationFrame(syncDOM);
     }
 
-    window.addEventListener("resize", () => {
+    function handleResize() {
       buildWalls();
-      const vw = stage.clientWidth;
-      const vh = stage.clientHeight;
+      const vw = Math.max(1, stage.clientWidth);
+      const vh = Math.max(1, stage.clientHeight);
       for (const item of items) {
-        const clampedX = Math.max(item.width / 2, Math.min(vw - item.width / 2, item.body.position.x));
-        const clampedY = Math.min(vh - item.height / 2, item.body.position.y);
+        const marginX = item.width / 2 + 4;
+        const marginY = item.height / 2 + 4;
+        const clampedX = Math.max(marginX, Math.min(vw - marginX, item.body.position.x));
+        const clampedY = Math.max(-420, Math.min(vh - marginY, item.body.position.y));
         if (clampedX !== item.body.position.x || clampedY !== item.body.position.y) {
           Body.setPosition(item.body, { x: clampedX, y: clampedY });
         }
+        Body.setVelocity(item.body, { x: 0, y: 0 });
+        Body.setAngularVelocity(item.body, 0);
+        Sleeping.set(item.body, false);
+        Body.setAwake(item.body, true);
       }
+    }
+
+    window.addEventListener("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(handleResize, 60);
     });
 
     init().then(() => setInterval(async () => {
       try {
         const response = await fetch(CLOUDFLARE_MANIFEST_URL);
         const urls = await response.json();
-        if (Array.isArray(urls) && (urls[0] || "") !== latest) location.reload();
+        if (Array.isArray(urls) && (JSON.stringify(urls)) !== latest) location.reload();
       } catch {}
     }, 30000));
     requestAnimationFrame(syncDOM);

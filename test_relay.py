@@ -21,7 +21,7 @@ class RelayTests(unittest.TestCase):
     def test_mapping(self):
         db = sqlite3.connect(":memory:")
         db.executescript("""
-        CREATE TABLE message(room_id,room_receiver,bridge_id,mxid,sender_mxid,timestamp,sender_id,edit_count);
+        CREATE TABLE message(room_id,room_receiver,bridge_id,mxid,sender_mxid,timestamp,sender_id,edit_count,reply_to_id,id);
         CREATE TABLE portal(id,receiver,bridge_id,mxid,room_type);
         CREATE TABLE user_login(id,bridge_id);
         INSERT INTO user_login VALUES ('me',1);
@@ -31,7 +31,7 @@ class RelayTests(unittest.TestCase):
                 ("other","me","dm",9), ("group","group","group",9), ("old","old","dm",1)]:
             if contact != "other" or sender != "me":
                 db.execute("INSERT INTO portal VALUES (?,'me',1,'room',?)",(contact,kind))
-            db.execute("INSERT INTO message VALUES (?,'me',1,'event','user',?,?,0)",(contact,stamp,sender))
+            db.execute("INSERT INTO message VALUES (?,'me',1,'event','user',?,?,0,NULL,NULL)",(contact,stamp,sender))
         self.assertEqual([r[0] for r in db.execute(QUERY,(0,5))],[1,2])
 
     def test_strip(self):
@@ -40,3 +40,19 @@ class RelayTests(unittest.TestCase):
         photo = normalize(raw.getvalue())
         self.assertNotIn(b"private",photo)
         self.assertEqual(Image.open(io.BytesIO(photo)).format,"WEBP")
+
+    def test_commands(self):
+        self.assertEqual(thumbnail("/diddley"), "medium")
+        for size in ("big","small","medium"):
+            self.assertEqual(thumbnail("/diddley /"+size), size)
+        c = {"msgtype":"m.text","body":"/delete"}
+        e = {"type":"m.room.message","sender":"me","content":c}
+        self.assertIsNone(management(e,"me",None))
+        self.assertEqual(management(e,"me","photo"),("photo","delete"))
+        c["m.relates_to"] = {"m.in_reply_to":{"event_id":"photo"}}
+        for action in ("delete","big","medium","small"):
+            c["body"] = "> <me> image\n\n/" + action
+            self.assertEqual(management(e,"me",None),("photo",action))
+        self.assertIsNone(management(e,"other",None))
+        c["body"] = "/delete other"
+        self.assertIsNone(management(e,"me",None))

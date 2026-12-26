@@ -35,3 +35,7 @@ For databases created before size support, run upgrade.sql once before deploying
     npx wrangler deploy
 
 The Worker uses the D1 binding and public verification key in wrangler.jsonc. No Signal credentials are needed in Cloudflare.
+
+### Updating the design
+
+Edit index.html in this repository and deploy with Wrangler. The Cloudflare dashboard editor replaces the entire Worker, including Signal commands and D1 logic. If using that editor, generate a current complete module with `python bundle.py > /tmp/rbd-worker.mjs` and preserve the DB and PUBLIC_KEY bindings. Old copies of the module can silently disable resizing. Check that /art URLs end with ?size=small, ?size=medium or ?size=big after deployment.

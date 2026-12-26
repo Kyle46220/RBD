@@ -40,7 +40,7 @@ export default {
     if (path==='/publish' && req.method==='POST') return publish(req,env);
     if (!['GET','HEAD'].includes(req.method)) return new Response(null,{status:405});
     if (path==='/') return new Response(html,{headers:{
-      'Content-Type':'text/html; charset=utf-8',
+      'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
       'Content-Security-Policy':"default-src 'self'; img-src 'self' data:; script-src 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; frame-ancestors 'none'"
     }});
     if (path==='/art') {

@@ -128,7 +128,7 @@
 </head>
 <body>
   <header>
-    <h1>Image Pile</h1>
+    <h1>Riddley Bo Diddley</h1>
   </header>
 
   <main id="stage"></main>
@@ -577,6 +577,7 @@
       el.appendChild(img);
       stage.appendChild(el);
 
+      el.dataset.size = size || "medium";
       const item = { body, el, width, height, popping: false };
       items.push(item);
 

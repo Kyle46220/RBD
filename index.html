@@ -493,7 +493,7 @@
       }
     }
 
-    function getTargetDimensions(naturalWidth, naturalHeight, src) {
+    function getTargetDimensions(naturalWidth, naturalHeight, size = "medium") {
       const vw = stage.clientWidth;
       const isMobile = vw <= 640;
 
@@ -503,7 +503,6 @@
 
       const rawRatio = naturalWidth && naturalHeight ? naturalWidth / naturalHeight : 1;
       const ratio = Math.max(0.55, Math.min(1.8, rawRatio));
-      const size = src?.startsWith("/art/") ? new URL(src, location.href).searchParams.get("size") : null;
       const scale = size === "small" ? 0.65 : size === "big" ? 1.5 : 1;
       const jitter = (0.92 + Math.random() * 0.16) * scale;
 
@@ -538,9 +537,9 @@
       }, POP_TOTAL_MS);
     }
 
-    function spawnImage(src, naturalWidth, naturalHeight) {
+    function spawnImage(src, naturalWidth, naturalHeight, size) {
       const vw = Math.max(1, stage.clientWidth);
-      const { width, height } = getTargetDimensions(naturalWidth, naturalHeight, src);
+      const { width, height } = getTargetDimensions(naturalWidth, naturalHeight, size);
 
       const x = Math.max(
         width / 2 + 8,
@@ -600,8 +599,10 @@
       return new Promise((resolve) => {
         const img = new Image();
         img.onload = () => {
+          // Filtering replaces the manifest URL with a data URL. Keep its size separately.
+          const size = url.startsWith("/art/") ? new URL(url, location.href).searchParams.get("size") : "medium";
           const filteredUrl = enhancePhotoDataURL(img) || url;
-          resolve({ url: filteredUrl, w: img.naturalWidth, h: img.naturalHeight });
+          resolve({ url: filteredUrl, size, w: img.naturalWidth, h: img.naturalHeight });
         };
         img.onerror = () => resolve(null);
         img.src = url;
@@ -657,7 +658,7 @@
           return;
         }
         const srcObj = sources[index % sources.length];
-        spawnImage(srcObj.url, srcObj.w, srcObj.h);
+        spawnImage(srcObj.url, srcObj.w, srcObj.h, srcObj.size);
         index++;
       }, 95);
     }
